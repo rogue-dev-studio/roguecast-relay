@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import time
 from collections import deque
 from pathlib import Path
@@ -52,6 +53,32 @@ def memory_metrics():
     except (OSError,ValueError):
         return {"used_mb":None,"limit_mb":None}
 
+def resource_info():
+    mem=memory_metrics()
+    parts=[]
+    if mem["used_mb"] is not None:
+        parts.append(f"RAM {mem['used_mb']:.0f}/{mem['limit_mb'] or '?'} MB")
+    try:
+        quota,period=Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota!="max":parts.append(f"CPU quota {int(quota)/int(period):.2f}")
+    except (OSError,ValueError,ZeroDivisionError):pass
+    try:
+        counts=dict(line.split() for line in Path("/sys/fs/cgroup/memory.events").read_text().splitlines())
+        parts.append(f"OOM kill {counts.get('oom_kill','?')}")
+    except (OSError,ValueError):pass
+    return " · ".join(parts) or "Resource metrics belum tersedia."
+
+def safe_detail(value,stream_key="",limit=550):
+    # Only browser/source diagnostics are shown; never expose stream key or credentials.
+    data=str(value)
+    if stream_key:data=data.replace(stream_key,"[REDACTED]")
+    data=re.sub(r"(?i)(rtmps?://[^\s]+)","[RTMP URL REDACTED]",data)
+    data=re.sub(r"(?i)authorization\s*[:=]\s*bearer\s+[^\s,;]+","Authorization: [REDACTED]",data)
+    data=re.sub(r"(?i)\bbearer\s+[^\s,;]+","Bearer [REDACTED]",data)
+    data=re.sub(r"(?i)(authorization|token|stream_key)([=: ]+)[^\s,;]+",r"\1\2[REDACTED]",data)
+    data=" ".join(data.split())
+    return data[:limit] or "(tidak ada detail)"
+
 async def terminate(proc, wait=5):
     if proc is None or proc.returncode is not None: return
     with contextlib.suppress(ProcessLookupError): proc.terminate()
@@ -84,13 +111,18 @@ class Runner:
         self.logs=deque(maxlen=40)
         self.last_error=None
         self._cpu_sample=None
+        self.phase="idle"
 
     def event(self,msg):
         self.logs.append({"time":int(time.time()),"message":msg})
+        print("[RogueCast] "+msg,flush=True)
+    def stage(self,phase,msg):
+        self.phase=phase
+        self.event(msg+" | "+resource_info())
     def status(self):
         width,height,fps,bitrate=PRESETS[self.preset]
         return {"version":"2.0.0","state":self.state,"desired":self.desired,"preset":self.preset,
-            "source":self.source,"key_configured":bool(self.key),"resolution":f"{width}×{height}",
+            "phase":self.phase,"source":self.source,"key_configured":bool(self.key),"resolution":f"{width}×{height}",
             "target_fps":fps,"target_bitrate":bitrate,"preview_ready":self.page is not None and not self.page.is_closed() and self.state not in ("starting","stopping","reconnecting","idle","error"),
             "uptime":round(time.monotonic()-self.started_at) if self.started_at else 0,
             "stats":dict(self.stats),"memory":memory_metrics(),"retry_count":self.retry_count,
@@ -135,7 +167,7 @@ class Runner:
         from playwright.async_api import async_playwright
         w,h,_,_=PRESETS[self.preset]
         Path(self.profile_dir).mkdir(parents=True,exist_ok=True)
-        self.state="starting";self.event("Menyiapkan virtual display.")
+        self.state="starting";self.stage("Xvfb","Menyiapkan virtual display.")
         self.xvfb=await asyncio.create_subprocess_exec("Xvfb",DISPLAY,"-screen","0",f"{w}x{h}x24","-nolisten","tcp","-ac",
                 stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL,env=child_env())
         for _ in range(40):
@@ -144,17 +176,21 @@ class Runner:
             if await probe.wait()==0: break
             await asyncio.sleep(.25)
         else: raise RuntimeError("Virtual display tidak siap.")
-        self.event("Menjalankan Chromium.")
-        self.playwright=await async_playwright().start()
+        self.stage("Playwright","Virtual display siap. Menyiapkan Playwright.")
+        self.playwright=await asyncio.wait_for(async_playwright().start(),timeout=75)
+        self.stage("Chromium launch","Menjalankan Chromium (timeout 120 detik).")
         env=child_env();env["DISPLAY"]=DISPLAY
         self.browser=await self.playwright.chromium.launch_persistent_context(self.profile_dir,
-            headless=False,viewport={"width":w,"height":h},screen={"width":w,"height":h},
+            headless=False,timeout=120000,viewport={"width":w,"height":h},screen={"width":w,"height":h},
             device_scale_factor=1,timezone_id=os.getenv("TZ","Asia/Jakarta"),env=env,
             args=["--kiosk","--window-position=0,0",f"--window-size={w},{h}","--disable-dev-shm-usage",
                   "--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader",
                   "--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows",
-                  "--no-first-run","--no-default-browser-check","--hide-scrollbars"],
+                  "--no-first-run","--no-default-browser-check","--hide-scrollbars",
+                  "--disable-extensions","--disable-background-networking","--disable-component-update",
+                  "--disable-sync","--renderer-process-limit=2","--mute-audio"],
             chromium_sandbox=False,accept_downloads=False)
+        self.stage("Browser ready","Chromium berhasil dibuka.")
         # Prevent the cloud browser from navigating to arbitrary URLs; trusted origin only.
         async def restrict(route):
             req=route.request; url=req.url
@@ -163,18 +199,38 @@ class Runner:
             else: await route.continue_()
         await self.browser.route("**/*",restrict)
         self.page=self.browser.pages[0] if self.browser.pages else await self.browser.new_page()
-        response=await self.page.goto(self.source,wait_until="domcontentloaded",timeout=60000)
+        samples=[0]
+        def on_page_error(err):
+            if samples[0]<6:
+                samples[0]+=1
+                self.event("JavaScript simulator: "+safe_detail(err,self.key,250))
+        def on_request_failed(req):
+            if samples[0]<6 and safe_source(req.url):
+                samples[0]+=1
+                self.event("Request simulator gagal: "+safe_detail(req.failure or "unknown",self.key,200))
+        self.page.on("pageerror",on_page_error)
+        self.page.on("requestfailed",on_request_failed)
+        self.stage("Navigation","Membuka URL RoguePond (timeout 120 detik).")
+        response=await self.page.goto(self.source,wait_until="commit",timeout=120000)
         if response is None or not response.ok or not safe_source(self.page.url):
-            raise RuntimeError("URL simulator tidak dapat dibuka.")
-        await self.page.locator("canvas").first.wait_for(state="visible",timeout=60000)
-        webgl=await self.page.evaluate("() => !!document.createElement('canvas').getContext('webgl2')")
-        if not webgl: raise RuntimeError("Cloud Chromium tidak mendukung WebGL2.")
+            code=response.status if response else "tidak ada"
+            raise RuntimeError(f"URL simulator tidak dapat dibuka (HTTP {code}).")
+        self.stage("DOM","HTTP simulator berhasil. Menunggu DOM.")
+        await self.page.wait_for_load_state("domcontentloaded",timeout=120000)
+        self.stage("Canvas","DOM siap. Menunggu canvas 3D.")
+        await self.page.locator("canvas").first.wait_for(state="visible",timeout=120000)
+        self.stage("WebGL2","Canvas tersedia. Memeriksa context WebGL2.")
+        # Reuse the simulator's WebGL2 context rather than allocating a second GPU context.
+        webgl=await asyncio.wait_for(self.page.evaluate("""() => Array.from(document.querySelectorAll('canvas')).some(c => {
+            try { return !!c.getContext('webgl2'); } catch { return false; }
+        })"""),timeout=30)
+        if not webgl: raise RuntimeError("Cloud Chromium tidak mendukung WebGL2 atau context simulator belum siap.")
         await self.page.bring_to_front()
         await asyncio.sleep(2)
-        self.state="preview";self.last_error=None;self.event("Simulator siap di cloud.")
+        self.state="preview";self.last_error=None;self.stage("Preview","Simulator siap di cloud.")
 
     async def start_encoder(self):
-        self.state="connecting";self.stats={};self.last_progress=time.monotonic();self.started_at=None
+        self.phase="FFmpeg";self.state="connecting";self.stats={};self.last_progress=time.monotonic();self.started_at=None
         self.event("Encoder FFmpeg menghubungkan YouTube.")
         self.encoder=await asyncio.create_subprocess_exec(*ffmpeg_command(self.preset,self.key),
               stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,env=child_env())
@@ -192,7 +248,7 @@ class Runner:
                     self.last_progress=time.monotonic()
                     try:
                         if int(fields.get("out_time_us","0"))>0 and self.state=="connecting":
-                            self.state="sending";self.started_at=time.monotonic();self.event("FFmpeg mengirim media; konfirmasi Live di YouTube Studio.")
+                            self.phase="Encoding";self.state="sending";self.started_at=time.monotonic();self.event("FFmpeg mengirim media; konfirmasi Live di YouTube Studio.")
                     except ValueError: pass
                     fields={}
         except asyncio.CancelledError: raise
@@ -242,12 +298,12 @@ class Runner:
                             await self.start_encoder()
                         elif self.desired=="preview" and self.encoder is not None:
                             await self.close_encoder()
-                            self.state="preview";self.event("Encoder dihentikan, simulator tetap berjalan.")
+                            self.phase="Preview";self.state="preview";self.event("Encoder dihentikan, simulator tetap berjalan.")
                         if self.encoder is not None and (self.encoder.returncode is not None or now-self.last_progress>45):
                             await self.close_encoder()
                             encoder_failures+=1;self.retry_count+=1
                             self.last_error="Encoder berhenti atau tidak memberi progres."
-                            self.state="reconnecting"
+                            self.phase="FFmpeg reconnect";self.state="reconnecting"
                             delay=min(60,5*2**min(encoder_failures-1,4))
                             self.event(f"Encoder reconnect dalam {delay} detik. Periksa YouTube/key/CPU.")
                             await asyncio.sleep(delay)
@@ -257,13 +313,10 @@ class Runner:
                         await asyncio.sleep(.5)
                 except asyncio.CancelledError: raise
                 except Exception as exc:
-                    # Never echo raw subprocess or browser exception: it can expose internals.
                     self.retry_count+=1;self.state="reconnecting"
-                    self.last_error=(str(exc) if isinstance(exc,RuntimeError) and str(exc) in {
-                      "Virtual display gagal berjalan.","Virtual display tidak siap.","URL simulator tidak dapat dibuka.",
-                      "Cloud Chromium tidak mendukung WebGL2.","Browser atau virtual display berhenti."}
-                      else "Gagal menjalankan cloud browser. Periksa resource, URL simulator, dan log deployment.")
+                    self.last_error=f"Gagal pada tahap {self.phase}: {type(exc).__name__}: {safe_detail(exc,self.key)}"
                     self.event(self.last_error)
+                    self.event("Diagnostik container: "+resource_info())
                     await self.close_scene()
                     if self.desired!="idle": await asyncio.sleep(min(60,5*2**min(self.retry_count-1,4)))
         except asyncio.CancelledError:
@@ -272,7 +325,7 @@ class Runner:
             self.state="stopping"
             # A single stop request cancels supervise; cleanup remains awaitable.
             await self.close_scene()
-            self.desired="idle";self.state="idle";self.stats={};self.event("Cloud runner berhenti.")
+            self.desired="idle";self.state="idle";self.phase="idle";self.stats={};self.event("Cloud runner berhenti.")
 
     async def screenshot(self):
         if not self.page or self.page.is_closed(): raise ValueError("Preview belum siap.")
