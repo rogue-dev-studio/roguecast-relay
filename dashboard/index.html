@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c1216"><meta name="description" content="RogueCast Cloud — kendali streaming RoguePond dari browser.">
+<title>RogueCast 2.0 — Cloud Studio</title><link rel="icon" href="./assets/favicon.svg"><link rel="stylesheet" href="./assets/style.css"><script defer src="./assets/app.js"></script>
+</head>
+<body>
+<header class="top"><a class="brand" href="./"><span class="mark"><i></i><i></i><i></i></span><span>Rogue<span class="mint">Cast</span><small>CLOUD STUDIO</small></span></a><div class="topright"><span id="clock" class="clock">—</span><a href="https://studio.youtube.com/" target="_blank" rel="noopener">YouTube Studio ↗</a></div></header>
+<main class="layout">
+<section class="maincol">
+<div class="heading"><div><p class="eyebrow">ROGUEPOND / REMOTE BROADCAST</p><h1>Cloud broadcast</h1><p class="subtitle">Jalankan simulator, encoder, dan streaming langsung di cloud.</p></div><div class="status" id="state" data-state="disconnected"><span class="dot"></span><span id="stateText">Terputus</span></div></div>
+<section class="panel program"><div class="panelhead"><div><b>Program monitor</b><span id="previewStatus" class="previewstatus"> · Belum terhubung</span></div><button id="fullscreen" class="iconbtn" title="Layar penuh preview" aria-label="Layar penuh preview">⛶</button></div>
+<div class="screen" id="screen"><img id="previewImage" alt="Preview aktual simulator dari cloud" hidden draggable="false"><div class="empty" id="empty"><div class="orbit"><span>◉</span></div><h2>Remote scene</h2><p id="emptyText">Hubungkan backend Render untuk memulai.</p></div><div class="screenbadge" id="screenBadge" hidden><span class="tinydot"></span> CLOUD PREVIEW</div></div>
+<div class="previewfoot"><label class="check"><input type="checkbox" id="previewToggle" checked> Preview otomatis</label><label class="check"><input type="checkbox" id="controlToggle"> Kontrol scene</label><button id="refreshPreview" class="textbtn" disabled>Refresh frame ↻</button></div>
+</section>
+<div class="metrics"><div class="metric"><span>WAKTU ENCODING</span><strong id="duration">00:00:00</strong><small>Sejak koneksi encoder</small></div><div class="metric"><span>FPS ENCODER</span><strong id="actualFps">—</strong><small id="targetFps">Target —</small></div><div class="metric"><span>BITRATE OUTPUT</span><strong id="actualBitrate">—</strong><small id="speed">Kecepatan encoding —</small></div><div class="metric"><span>MEMORI CONTAINER</span><strong id="memory">—</strong><small id="memoryLimit">Cloud container</small></div></div>
+<section class="panel logpanel"><div class="panelhead"><b>Log cloud runner</b><span id="retry" class="previewstatus">Reconnect: 0</span></div><div id="logs" class="logs" role="log" aria-live="polite"><p>Belum ada koneksi backend.</p></div></section>
+</section>
+<aside class="sidecol">
+<section class="panel config"><div class="cardtitle"><span class="badgeicon">☁</span><div><h2>Koneksi cloud</h2><p>Render Web Service</p></div></div>
+<label for="apiUrl">URL backend Render</label><input id="apiUrl" type="url" placeholder="https://roguecast-relay.onrender.com" autocomplete="url" spellcheck="false">
+<label for="token">Relay token</label><div class="inputrow"><input id="token" type="password" placeholder="Token dari Environment Variables" autocomplete="off" spellcheck="false"><button id="showToken" class="secondary" aria-label="Tampilkan token">Lihat</button></div>
+<p class="note">Token hanya berada di memori halaman. Stream key diatur di Render.</p><div class="inputrow buttons"><button id="connect" class="primary">Hubungkan</button><button id="disconnect" class="secondary" disabled>Putuskan</button></div>
+<div id="feedback" class="feedback" role="status" aria-live="polite">Hubungkan backend untuk mengontrol cloud runner.</div>
+</section>
+<section class="panel config"><div class="cardtitle"><span class="badgeicon redbadge">●</span><div><h2>Broadcast control</h2><p>Renderer + encoder pada server</p></div></div>
+<label for="preset">Preset output</label><select id="preset"><option value="360p15">360p · 15 FPS — 700 kbps</option><option value="480p24" selected>480p · 24 FPS — 1.2 Mbps</option><option value="720p30">720p · 30 FPS — 3 Mbps</option><option value="1080p30">1080p · 30 FPS — 6 Mbps</option></select>
+<p class="note">Gunakan preset 360p untuk uji awal. Render free kemungkinan tidak mencukupi.</p>
+<div class="keycheck" id="keyCheck"><span class="dot"></span><span>Stream key belum diketahui</span></div>
+<button id="prepare" class="secondary wide" disabled>Siapkan simulator cloud</button>
+<button id="start" class="go wide" disabled><span class="record"></span> Mulai stream ke YouTube</button>
+<button id="pause" class="secondary wide" disabled>Hentikan encoder · tetap preview</button>
+<button id="stop" class="danger wide" disabled>Stop seluruh runner</button>
+<div class="notice"><b>Berjalan independen dari komputer</b><p>Setelah streaming dimulai, Anda boleh menutup dashboard. Backend tetap berjalan selama hosting aktif. Render Free dapat sleep.</p></div>
+<a href="https://studio.youtube.com/" target="_blank" rel="noopener" class="link">Konfirmasi video di YouTube Studio ↗</a></section>
+<section class="panel config help"><h2>Sumber cloud</h2><p id="source">RoguePond Ecosystem Simulator</p><a href="https://rogue-dev-studio.github.io/ecosystem-simulator/" target="_blank" rel="noopener" class="link">Buka simulator asli ↗</a><p class="note">Aktifkan Kontrol scene pada preview untuk klik, drag kamera dan scroll. Preview mengambil frame aktual dari Chromium di server.</p></section>
+</aside>
+</main><footer>RogueCast Cloud 2.0 <span>·</span> Tidak menyimpan stream key pada frontend <span>·</span> <a href="https://github.com/rogue-dev-studio/ecosystem-simulator" target="_blank" rel="noopener">RoguePond ↗</a></footer>
+<noscript>Aktifkan JavaScript untuk menggunakan dashboard.</noscript>
+</body></html>

@@ -1,144 +1,157 @@
-# RogueCast — Ecosystem Live Studio
+# RogueCast v2.0 — Render Cloud Browser Runner
 
-Studio streaming browser untuk [RoguePond](https://rogue-dev-studio.github.io/ecosystem-simulator/) dari [rogue-dev-studio/ecosystem-simulator](https://github.com/rogue-dev-studio/ecosystem-simulator). Frontend statis, tanpa build, siap GitHub Pages.
+Versi 2 menjalankan **RoguePond, Chromium, Xvfb dan FFmpeg di server**, bukan melakukan capture tab pada komputer Anda. Dashboard GitHub Pages hanya mengendalikan API dan menampilkan tangkapan preview aktual.
 
-## Arsitektur
+> **Penting:** Render Free (0,1 CPU / 512 MB) kemungkinan tidak cukup untuk menjalankan WebGL2 dan encoder. Uji API dahulu, lalu preset 360p15. Paket gratis bisa sleep setelah 15 menit tanpa trafik masuk, meskipun encoder mengirim video keluar. Jangan mengandalkan Free untuk siaran 24/7. Pakai compute yang sesuai dan perhitungkan biaya transfer data. Tidak ada mekanisme bypass sleep pada proyek ini.
 
-```text
-RoguePond GitHub Pages → Tab broadcast scene (stage.html)
-                      → Browser MediaRecorder (WebM)
-                      → WSS → Python relay + FFmpeg (H.264 / AAC)
-                      → RTMPS → YouTube Live
-```
-
-GitHub Pages hanya menyajikan HTML/CSS/JS; bukan server encoder. Relay wajib berjalan di VPS atau komputer untuk jalur browser tanpa OBS. Web ini tidak mengirim langsung ke YouTube melalui RTMP dan tidak mengklaim publikasi Live sebelum dikonfirmasi di YouTube Studio.
-
-Jalur alternatif: langsung gunakan URL broadcast scene sebagai Browser Source atau Window Capture di OBS, tanpa relay. Browser pengguna harus tetap terbuka, izin capture tetap aktif dan sumber harus dirender. Untuk streaming 24/7 saat komputer mati, diperlukan lingkungan render browser + encoder yang selalu berjalan di server; paket ini belum menyediakan runner headless otomatis tersebut.
-
-## 1. Deploy dashboard GitHub Pages
-
-1. Buat repositori baru di GitHub, misalnya `rogue-dev-studio/roguecast` (jangan menimpa repositori simulator).
-2. Ekstrak ZIP. Upload `index.html`, `stage.html`, `assets/`, `.nojekyll`, `.gitignore`, dan `README.md` ke root repo.
-3. Settings → Pages → Build and deployment → Deploy from a branch → `main` → `/(root)` → Save.
-4. Buka URL hasil deployment. Contoh jika repo bernama roguecast:
-   `https://rogue-dev-studio.github.io/roguecast/`.
-5. Jangan upload `relay/.env`, stream key, atau token. Folder relay dan tests cukup disimpan terpisah; keduanya tidak perlu dipublikasikan oleh Pages.
-
-URL sumber default: `https://rogue-dev-studio.github.io/ecosystem-simulator/`. Bisa diganti pada dashboard. Jika iframe tidak memperoleh izin dari situs sumber, buka simulator langsung, kemudian capture tab tersebut.
-
-## 2. Relay online: VPS + Docker Compose (tanpa OBS)
-
-Prasyarat: VPS Linux dengan Docker Engine dan Docker Compose, domain/subdomain yang DNS A/AAAA-nya mengarah ke VPS, serta firewall TCP 80/443 terbuka. FFmpeg melakukan transcoding CPU; mulai dengan 720p30 pada VPS kecil, lalu pantau CPU/memori/bandwidth. 1080p dan 60fps tidak dijamin pada VPS 2 vCPU.
-
-Salin folder `relay/` ke VPS, lalu:
-
-```bash
-cd relay
-cp .env.example .env
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-Edit `.env`:
-
-```dotenv
-RELAY_DOMAIN=relay.domain-anda.com
-RELAY_TOKEN=GANTI_DENGAN_TOKEN_ACAK_YANG_BARU_DIBUAT
-ALLOWED_ORIGINS=https://rogue-dev-studio.github.io
-```
-
-Gunakan origin situs yang sebenarnya (skema + host saja, **tanpa** path repo atau garis miring terakhir). Jangan gunakan wildcard.
-
-```bash
-docker compose up -d --build
-docker compose ps
-docker compose logs -f relay
-```
-
-Caddy memperoleh sertifikat HTTPS otomatis jika DNS dan port 80/443 benar. Browser akan terhubung ke relay:
-`wss://relay.domain-anda.com/live`.
-
-Di dashboard isi **Alamat relay**, **Token relay** (nilai `RELAY_TOKEN`), dan **YouTube stream key** dari Live Control Room. Token dan key tidak disimpan localStorage, tetapi tetap dikirim dalam koneksi WSS ke server encoder yang Anda kelola. Admin VPS dapat mengakses proses encoder; gunakan VPS tepercaya. Jangan pernah memasukkan key atau token pada URL, repo, log, atau chat. Relay hanya satu stream pada satu waktu dan tidak menerima tujuan RTMP sewenang-wenang; tujuan ditetapkan ke YouTube RTMPS.
-
-## 3. Mulai streaming
-
-1. Pastikan channel Anda sudah memiliki akses YouTube Live. Buka [YouTube Studio](https://studio.youtube.com/) → Go Live → Stream (encoder).
-2. Buat judul, deskripsi, kategori, privasi (uji coba dengan Unlisted), lalu ambil stream key.
-3. Pada RogueCast, pilih pengaturan resolusi, FPS dan bitrate. Untuk uji pertama, gunakan 720p, 30FPS, 3000 kbps.
-4. Klik **Buka broadcast scene**. Tab baru berisi simulator dan overlay opsional nama siaran + jam lokal (`DD-MM-YYYY HH:mm:ss`). Atur kamera, kualitas WebGL, pakan otomatis, serta waktu simulasi dari RoguePond.
-5. Kembali ke studio dan klik **Pilih tab untuk capture**. Pilih tab broadcast scene, bukan dashboard. Jika ingin audio tab, centang Share tab audio pada dialog browser (jika tersedia).
-6. Pastikan preview capture terlihat. Lengkapi relay URL, token relay dan stream key; klik **Mulai stream**. Jangan tutup tab simulator, tab studio atau browser. Hindari mengunci/sleep perangkat. Browser dapat membatasi animasi tab latar belakang, jadi pantau scene dan preview.
-7. Buka YouTube Studio untuk memeriksa video masuk. Klik Go Live jika YouTube belum otomatis memulai siaran.
-8. Klik **Hentikan stream** dan akhiri siaran di YouTube Studio apabila diperlukan. Hentikan capture untuk menutup berbagi layar.
-
-Status “Mengirim video” berarti browser dan relay mengirim data, **bukan** jaminan siaran publik sedang aktif. Data bitrate pada dashboard adalah lalu-lintas browser → relay, bukan statistik endpoint YouTube. YouTube Studio adalah sumber status live yang otoritatif.
-
-### OBS (tanpa VPS maupun relay)
-
-1. Klik **Salin URL untuk OBS**.
-2. OBS → Sources → Browser → URL tersebut; pilih Width 1920, Height 1080 (atau 1280×720). Alternatif: Window Capture pada Chrome/Edge yang menampilkan simulator.
-3. Settings → Stream → YouTube (RTMPS), isi key di OBS.
-4. Klik Start Streaming. Pastikan browser source OBS mendukung WebGL2/hardware acceleration; bila tidak, gunakan Window Capture.
-5. Konfirmasi preview dan status di YouTube Studio.
-
-Jika broadcast scene gagal tampil karena iframe atau WebGL, gunakan Window Capture pada tab simulator asli.
-
-## 4. Menjalankan lokal tanpa Docker
-
-Terminal pertama, dari root paket:
-
-```bash
-python -m http.server 8080 --bind 127.0.0.1
-```
-
-Terminal kedua (Python 3.11/3.12, FFmpeg dengan libx264 dan AAC terpasang pada PATH):
-
-```bash
-cd relay
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-export RELAY_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export ALLOWED_ORIGINS="http://localhost:8080,http://127.0.0.1:8080"
-echo "$RELAY_TOKEN"
-python relay.py
-```
-
-Pada Windows PowerShell, aktifkan dengan `.venv\Scripts\Activate.ps1` dan gunakan `$env:RELAY_TOKEN = "TOKEN_ACAK"`, `$env:ALLOWED_ORIGINS = "http://localhost:8080,http://127.0.0.1:8080"`.
-
-Buka `http://localhost:8080/` di Chrome atau Edge desktop dan masukkan relay URL `ws://127.0.0.1:8765/live`. Jangan buka frontend lewat `file://`. Halaman GitHub Pages HTTPS membutuhkan relay WSS.
-
-## 5. Troubleshooting
-
-- *Capture tidak tersedia*: gunakan Chrome/Edge desktop serta HTTPS atau localhost, lalu izinkan screen sharing. Perangkat mobile umumnya tidak mendukung capture tab ini.
-- *Koneksi relay gagal*: cek WSS, status Caddy, DNS, firewall, token, dan origin. Relay mendengarkan path `/live`.
-- *FFmpeg berhenti*: periksa key YouTube, bandwidth upload VPS, CPU, dan akses RTMPS keluar. Karena key rahasia tidak ditulis di log, pesan error server bersifat umum.
-- *Preview simulator kosong*: gunakan tab simulator langsung. Cek WebGL2, akses URL dan pengaturan hardware acceleration.
-- *YouTube tidak menerima audio*: pilih audio tab saat capture jika tersedia. Jika tidak, relay menyisipkan track AAC diam.
-- *Video tersendat*: ubah simulator ke kualitas ringan, gunakan 720p30 dan bitrate lebih rendah. Hentikan stream/capture sebelum mengubah preset. Tidak ada auto-reconnect untuk menjamin WebM dimulai dari header yang valid; jika terputus klik Mulai stream lagi.
-- *Jam berbeda*: jam berasal dari zona waktu perangkat yang merender scene, bukan zona waktu VPS.
-
-## 6. Pengujian
-
-```bash
-node --check assets/app.js
-node --check assets/stage.js
-node tests/test_frontend.cjs
-python -m pip install -r relay/requirements.txt
-python tests/test_relay.py
-```
-
-Pengujian frontend menggunakan DOM/media mock (bukan browser nyata). Test relay mengirim video WebM sintetis melalui WebSocket secara lokal dan menggunakan FFmpeg nyata, lalu memeriksa keluaran FLV H.264/AAC dengan ffprobe; ada pengujian token, origin, single-stream lock dan pengaturan video. Pengujian relay menggunakan output lokal sementara, bukan YouTube, dan tidak membutuhkan stream key sungguhan.
-
-Catatan rilis: browser visual, tab capture sungguhan, akses iframe eksternal, sertifikat Caddy di VPS, dan streaming ke channel YouTube belum diverifikasi end-to-end pada rilis ini.
-
-## Struktur
+## Isi paket
 
 ```text
-index.html                 Dashboard streaming
-stage.html                 Scene bersih untuk capture/OBS
-assets/                    CSS, JavaScript, ikon
-relay/                     Python WebSocket + FFmpeg, Docker, Caddy
-tests/                     Pengujian frontend & relay
-.nojekyll                  Hosting statis GitHub Pages
-README.md                  Panduan
+dashboard/
+├── index.html
+├── .nojekyll
+└── assets/
+relay/
+├── Dockerfile
+├── api.py
+├── runner.py
+├── requirements.txt
+├── .dockerignore
+└── .env.example
+tests/
+README.md
 ```
+
+Versi v1.0 masih dapat dipakai sebagai jalur capture komputer yang terpisah. **v2 tidak kompatibel dengan alamat WebSocket /live v1**; v2 menggunakan HTTPS API. Simpan backup repository v1 sebelum update.
+
+## A. Upgrade repository backend yang sudah Anda buat
+
+1. Buka repository `roguecast-relay` di GitHub.
+2. Struktur repository Anda sebelumnya adalah `roguecast-relay/relay/Dockerfile`.
+3. Ganti file Dockerfile dan requirements.txt dalam folder `relay/`, serta tambahkan `api.py`, `runner.py`, dan `.dockerignore` dari paket v2. File relay.py, Caddyfile dan compose.yaml v1 tidak dibutuhkan v2, boleh dihapus dari branch baru setelah backup.
+4. Jangan upload file `.env` atau stream key. `.env.example` hanya berisi contoh.
+5. Commit dan push. Repository backend tidak perlu Github Pages.
+
+## B. Atur service Render
+
+Buka service yang sudah dipakai sebelumnya pada dashboard Render. Gunakan Settings:
+
+| Setting | Value |
+|---|---|
+| Service Type | Web Service |
+| Runtime / Language | Docker |
+| Branch | main (atau branch v2) |
+| Root Directory | relay |
+| Dockerfile Path | ./Dockerfile |
+| Docker Build Context | . |
+| Docker Command | Kosongkan (gunakan CMD Dockerfile) |
+| Health Check Path | /health |
+| Instance Count | 1 |
+
+Jika sebelumnya instance free, Anda dapat mencoba apakah API dapat di-deploy terlebih dahulu. Tidak perlu mengganti URL service atau membuat service baru.
+
+Environment variables:
+
+| Key | Value |
+|---|---|
+| RELAY_TOKEN | Token rahasia yang sudah dibuat sebelumnya (16–200 karakter) |
+| ALLOWED_ORIGINS | https://rogue-dev-studio.github.io |
+| YOUTUBE_STREAM_KEY | Stream key dari YouTube Studio, rahasiakan |
+| DEFAULT_PRESET | 360p15 (uji awal) |
+| AUTO_START | false |
+| TZ | Asia/Jakarta |
+| PROFILE_DIR | /data/browser |
+
+Origin hanya skema + hostname, tanpa path repo dan tanpa garis miring akhir. Jika domain GitHub Pages berbeda, isi origin yang sesuai. Anda dapat memakai beberapa origin eksplisit dipisahkan koma untuk pengujian lokal.
+
+`PORT` disediakan oleh Render (umumnya 10000) dan dibaca oleh API. `RELAY_PORT` / `RELAY_HOST` v1 boleh dibiarkan atau dihapus; v2 tidak menggunakannya.
+
+Simpan Environment Variables dan lakukan Manual Deploy → Deploy latest commit. Build Chromium bisa memakan waktu beberapa menit.
+
+Tes dari browser:
+
+```text
+https://NAMA-SERVICE.onrender.com/health
+```
+
+Jika sehat, hasilnya JSON:
+
+```json
+{"service":"roguecast-cloud","version":"2.0.0","ok":true}
+```
+
+Health endpoint hanya menguji kesiapan API, **bukan** keberhasilan WebGL, FFmpeg atau streaming.
+
+## C. Upgrade dashboard GitHub Pages
+
+1. Buka repo `roguecast` tempat dashboard v1 berada.
+2. Upload semua isi folder `dashboard/` ke root repo (index.html, assets/, .nojekyll). **Jangan** menaruh folder dashboard sebagai subfolder karena GitHub Pages memakai root.
+3. Settings → Pages → Deploy from a branch → main → /(root).
+4. Buka URL dashboard Anda; lakukan refresh penuh jika versi lama masih tersimpan.
+5. Isi URL Render dengan skema HTTPS, **tanpa** path /live. Contoh `https://roguecast-relay.onrender.com`.
+6. Masukkan `RELAY_TOKEN` yang sama dengan Render dan klik Hubungkan.
+
+Dashboard menyimpan hanya alamat backend di localStorage. Token di memori halaman sampai Anda memutus koneksi atau menutup halaman. Stream key hanya dibaca backend dari environment; tidak dikirim kembali di respons API. Gunakan token kuat; jangan bagikan token, stream key, atau log yang berisi kredensial. Akses admin hosting dapat melihat environment/proses encoder, jadi gunakan akun cloud tepercaya.
+
+## D. Cara menjalankan cloud streaming
+
+1. Buka YouTube Studio → Go Live → Buat stream menggunakan encoder. Uji dengan Unlisted.
+2. Pastikan token terhubung dan status stream key terpasang (green).
+3. Pilih 360p15 sebagai tes awal.
+4. Klik **Siapkan simulator cloud**. Server menjalankan Xvfb, Chromium, membuka URL RoguePond dan memeriksa canvas + WebGL2.
+5. Tunggu status Preview aktif. Frame aktual tampil jika browser sehat. Aktifkan Kontrol scene untuk klik, drag, atau scroll pada frame. Jika UI simulator menyediakan opsi kualitas rendah atau kamera fullscreen, pilih lewat preview.
+6. Klik **Mulai stream ke YouTube**. FFmpeg mengambil layar virtual, mengirim H.264 + AAC diam menggunakan RTMPS ke YouTube. Status Mengirim video berarti encoder memiliki progres; bukan jaminan channel sudah live. Konfirmasi di YouTube Studio, klik Go Live jika diperlukan.
+7. Setelah berhasil, dashboard dapat ditutup tanpa mengirim stop. Komputer pribadi tidak lagi diperlukan **selama backend cloud terus berjalan**.
+8. Hentikan encoder dengan tetap membiarkan preview atau klik Stop seluruh runner untuk menutup browser/encoder dan membebaskan resource.
+
+Remote preview adalah tangkapan JPEG berkala, bukan video smooth. Matikan preview otomatis jika tidak dibutuhkan untuk mengurangi beban CPU/bandwidth. Preview dapat dibuka kembali sesudah dashboard terputus. Render bisa mengganti/restart instance sewaktu-waktu.
+
+## E. Auto-reconnect dan persistence
+
+- FFmpeg dicoba ulang saat exit atau tidak mencapai progres, dengan jeda bertahap hingga 60 detik.
+- Browser/Xvfb dibuat ulang jika crash atau halaman gagal dibuka.
+- `AUTO_START=false` aman untuk pengujian. Jika Anda ingin backend **otomatis memulai siaran pada setiap start/redeploy**, ubah `AUTO_START=true` setelah memverifikasi key dan resource. Ini bisa menimbulkan biaya dan memulai pengiriman tanpa menekan tombol dashboard; gunakan hanya jika Anda memang menginginkan perilaku ini.
+- File profil Chromium menggunakan `PROFILE_DIR`. Render Free bersifat ephemeral; data localStorage dapat hilang saat spin-down/redeploy. Untuk menyimpan data antar restart, gunakan paid persistent disk di /data (pastikan writable bagi UID 10001) atau backup manual dari simulator.
+- Jam pada server memakai TZ Asia/Jakarta.
+- Tidak ada auto-start eksternal, keepalive palsu, atau bypass kebijakan free instance.
+
+## F. Estimasi awal data keluar ke YouTube
+
+Perhitungan teoretis: (video bitrate + audio 96 kbps) × 3600 / 8. Belum termasuk overhead jaringan dan preview. Penggunaan nyata tergantung encoder dan bandwidth.
+
+| Preset | Video | Per jam (aproksimasi) | 30 hari × 24 jam |
+|---|---:|---:|---:|
+| 360p15 | 700 kbps | 0.36 GB | 258 GB |
+| 480p24 | 1200 kbps | 0.58 GB | 420 GB |
+| 720p30 | 3000 kbps | 1.39 GB | 1003 GB |
+| 1080p30 | 6000 kbps | 2.74 GB | 1975 GB |
+
+Periksa billing/bandwidth Render sebelum siaran panjang. Paket free kemungkinan tidak bisa menjalankan Chromium dan FFmpeg dalam resource 512 MB; tidak ada jaminan resolusi tertentu pada paket berbayar sebelum benchmark.
+
+Dokumentasi:
+- https://render.com/docs/free
+- https://render.com/docs/compute-plans
+- https://render.com/docs/disks
+- https://render.com/docs/health-checks
+- https://render.com/pricing
+
+## G. Troubleshooting
+
+- /health berfungsi, dashboard tidak dapat koneksi: pastikan alamat HTTPS tanpa /live, token sama, origin valid, dan backend versi 2.0.0.
+- Render gagal build: cek log Docker, root directory dan path; Chromium membutuhkan download browser dan dependency sistem. Build package belum dijalankan pada Render oleh pembuat paket.
+- Render restart / OOM: kemungkinan memori/CPU tidak mencukupi. Uji preset 360p15, hentikan runner, atau gunakan compute lebih besar. Preset mengubah ukuran virtual display tetapi tidak menjamin simulator mengurangi detail 3D.
+- Canvas/WebGL gagal: software rendering cloud mungkin tidak mendukung workload. Pastikan sumber dapat diakses dan gunakan hardware/GPU bila perlu.
+- FPS rendah atau speed <1.0x: encoding tidak realtime. Turunkan preset dan kualitas visual, atau tambah compute.
+- Encoder mengulang reconnect: cek YouTube stream key, koneksi RTMPS keluar, limit bandwidth, dan CPU. Log sengaja tidak memuat argumen FFmpeg yang mengandung secret.
+- Preview lambat: matikan polling JPEG sementara, kontrol scene tidak tersedia saat belum siap.
+
+## H. Pengujian
+
+```bash
+node --check dashboard/assets/app.js
+node tests/test_dashboard.cjs
+python -m pip install -r relay/requirements.txt httpx
+python tests/test_api.py
+```
+
+Pengujian API menggunakan runner tersimulasi dan memastikan auth, CORS, input validation, lifecycle dan kode respons. Pengujian supervisor menggunakan mock proses/browser. Pengujian codec menggunakan FFmpeg sungguhan dengan video sintetis (bukan Xvfb) dan ffprobe memverifikasi H.264/AAC. Pengujian dashboard menggunakan mock DOM/fetch. Build Docker/Xvfb, rendering WebGL aktual dan streaming YouTube belum diuji end-to-end dalam lingkungan pengerjaan ini. Uji terlebih dahulu di Render sebelum mengandalkan siaran otomatis.
